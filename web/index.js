@@ -1,1 +1,2 @@
-import "./monitor.js";
+import "./panel.js";
+import "./actionbar.js";
