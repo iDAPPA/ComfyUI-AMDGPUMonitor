@@ -1,403 +1,418 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
-// Create the monitor UI element
-const createMonitorElement = () => {
-    // Create main container
-    const container = document.createElement("div");
-    container.className = "amd-gpu-monitor";
-    container.style.position = "absolute";
-    container.style.top = "40px"; // Moved down to avoid toolbar
-    container.style.right = "5px";
-    container.style.zIndex = "1000";
-    container.style.backgroundColor = "#1a1a1a";
-    container.style.color = "#fff";
-    container.style.padding = "10px";
-    container.style.borderRadius = "5px";
-    container.style.fontFamily = "monospace";
-    container.style.fontSize = "12px";
-    container.style.boxShadow = "0 0 10px rgba(0, 0, 0, 0.5)";
-    container.style.width = "220px";
-    container.style.userSelect = "none";
-    
-    // Add title
-    const title = document.createElement("div");
-    title.style.fontWeight = "bold";
-    title.style.marginBottom = "5px";
-    title.style.display = "flex";
-    title.style.alignItems = "center";
-    title.style.justifyContent = "space-between";
-    title.innerHTML = '<span style="color: #ff5555;">AMD GPU Monitor</span>';
-    
-    // Add collapse button
-    const collapseButton = document.createElement("button");
-    collapseButton.innerHTML = "−"; // Unicode minus sign
-    collapseButton.style.background = "none";
-    collapseButton.style.border = "none";
-    collapseButton.style.color = "#888";
-    collapseButton.style.cursor = "pointer";
-    collapseButton.style.fontSize = "14px";
-    collapseButton.style.padding = "0 5px";
-    collapseButton.title = "Collapse/Expand";
-    
-    // Add close button
-    const closeButton = document.createElement("button");
-    closeButton.innerHTML = "×"; // Unicode times sign
-    closeButton.style.background = "none";
-    closeButton.style.border = "none";
-    closeButton.style.color = "#888";
-    closeButton.style.cursor = "pointer";
-    closeButton.style.fontSize = "14px";
-    closeButton.style.padding = "0 5px";
-    closeButton.title = "Close";
-    
-    const buttonContainer = document.createElement("div");
-    buttonContainer.appendChild(collapseButton);
-    buttonContainer.appendChild(closeButton);
-    
-    title.appendChild(buttonContainer);
-    container.appendChild(title);
-    
-    // Content container that can be collapsed
-    const content = document.createElement("div");
-    content.className = "amd-gpu-monitor-content";
-    container.appendChild(content);
-    
-    // GPU Utilization section
-    const gpuSection = document.createElement("div");
-    gpuSection.style.marginBottom = "8px";
-    
-    const gpuLabel = document.createElement("div");
-    gpuLabel.textContent = "GPU Utilization:";
-    gpuLabel.style.marginBottom = "2px";
-    
-    const gpuBarContainer = document.createElement("div");
-    gpuBarContainer.style.height = "15px";
-    gpuBarContainer.style.backgroundColor = "#333";
-    gpuBarContainer.style.borderRadius = "3px";
-    gpuBarContainer.style.position = "relative";
-    
-    const gpuBar = document.createElement("div");
-    gpuBar.className = "amd-gpu-utilization-bar";
-    gpuBar.style.height = "100%";
-    gpuBar.style.width = "0%";
-    gpuBar.style.backgroundColor = "#47a0ff";
-    gpuBar.style.borderRadius = "3px";
-    gpuBar.style.transition = "width 0.5s ease-out, background-color 0.3s";
-    
-    const gpuText = document.createElement("div");
-    gpuText.className = "amd-gpu-utilization-text";
-    gpuText.textContent = "0%";
-    gpuText.style.position = "absolute";
-    gpuText.style.top = "0";
-    gpuText.style.left = "5px";
-    gpuText.style.lineHeight = "15px";
-    gpuText.style.textShadow = "1px 1px 1px #000";
-    
-    gpuBarContainer.appendChild(gpuBar);
-    gpuBarContainer.appendChild(gpuText);
-    gpuSection.appendChild(gpuLabel);
-    gpuSection.appendChild(gpuBarContainer);
-    content.appendChild(gpuSection);
-    
-    // VRAM Usage section
-    const vramSection = document.createElement("div");
-    vramSection.style.marginBottom = "8px";
-    
-    const vramLabel = document.createElement("div");
-    vramLabel.textContent = "VRAM Usage:";
-    vramLabel.style.marginBottom = "2px";
-    
-    const vramBarContainer = document.createElement("div");
-    vramBarContainer.style.height = "15px";
-    vramBarContainer.style.backgroundColor = "#333";
-    vramBarContainer.style.borderRadius = "3px";
-    vramBarContainer.style.position = "relative";
-    
-    const vramBar = document.createElement("div");
-    vramBar.className = "amd-vram-bar";
-    vramBar.style.height = "100%";
-    vramBar.style.width = "0%";
-    vramBar.style.backgroundColor = "#47a0ff";
-    vramBar.style.borderRadius = "3px";
-    vramBar.style.transition = "width 0.5s ease-out, background-color 0.3s";
-    
-    const vramText = document.createElement("div");
-    vramText.className = "amd-vram-text";
-    vramText.textContent = "0MB / 0MB (0%)";
-    vramText.style.position = "absolute";
-    vramText.style.top = "0";
-    vramText.style.left = "5px";
-    vramText.style.lineHeight = "15px";
-    vramText.style.textShadow = "1px 1px 1px #000";
-    
-    vramBarContainer.appendChild(vramBar);
-    vramBarContainer.appendChild(vramText);
-    vramSection.appendChild(vramLabel);
-    vramSection.appendChild(vramBarContainer);
-    content.appendChild(vramSection);
-    
-    // Temperature section
-    const tempSection = document.createElement("div");
-    
-    const tempLabel = document.createElement("div");
-    tempLabel.textContent = "GPU Temperature:";
-    tempLabel.style.marginBottom = "2px";
-    
-    const tempBarContainer = document.createElement("div");
-    tempBarContainer.style.height = "15px";
-    tempBarContainer.style.backgroundColor = "#333";
-    tempBarContainer.style.borderRadius = "3px";
-    tempBarContainer.style.position = "relative";
-    
-    const tempBar = document.createElement("div");
-    tempBar.className = "amd-temp-bar";
-    tempBar.style.height = "100%";
-    tempBar.style.width = "0%";
-    tempBar.style.backgroundColor = "#47a0ff";
-    tempBar.style.borderRadius = "3px";
-    tempBar.style.transition = "width 0.5s ease-out, background-color 0.3s";
-    
-    const tempText = document.createElement("div");
-    tempText.className = "amd-temp-text";
-    tempText.textContent = "0°C";
-    tempText.style.position = "absolute";
-    tempText.style.top = "0";
-    tempText.style.left = "5px";
-    tempText.style.lineHeight = "15px";
-    tempText.style.textShadow = "1px 1px 1px #000";
-    
-    tempBarContainer.appendChild(tempBar);
-    tempBarContainer.appendChild(tempText);
-    tempSection.appendChild(tempLabel);
-    tempSection.appendChild(tempBarContainer);
-    content.appendChild(tempSection);
-    
-    // Add event listener for collapsing
-    let isCollapsed = false;
-    collapseButton.addEventListener("click", () => {
-        if (isCollapsed) {
-            content.style.display = "block";
-            collapseButton.innerHTML = "−";
-            isCollapsed = false;
-        } else {
-            content.style.display = "none";
-            collapseButton.innerHTML = "+";
-            isCollapsed = true;
-        }
-    });
-    
-    // Add event listener for closing
-    closeButton.addEventListener("click", () => {
-        container.style.display = "none";
-        // Store the closed state in localStorage
-        localStorage.setItem("amd-gpu-monitor-closed", "true");
-    });
-    
-    // Make the monitor draggable
-    let isDragging = false;
-    let dragOffsetX, dragOffsetY;
-    
-    title.addEventListener("mousedown", (e) => {
-        // Only handle main button (left button)
-        if (e.button !== 0) return;
-        
-        isDragging = true;
-        dragOffsetX = e.clientX - container.offsetLeft;
-        dragOffsetY = e.clientY - container.offsetTop;
-        
-        // Prevent text selection during drag
-        e.preventDefault();
-    });
-    
-    document.addEventListener("mousemove", (e) => {
-        if (!isDragging) return;
-        
-        const x = e.clientX - dragOffsetX;
-        const y = e.clientY - dragOffsetY;
-        
-        // Keep monitor within window bounds
-        const maxX = window.innerWidth - container.offsetWidth;
-        const maxY = window.innerHeight - container.offsetHeight;
-        
-        container.style.left = Math.max(0, Math.min(x, maxX)) + "px";
-        container.style.top = Math.max(0, Math.min(y, maxY)) + "px";
-        
-        // We're now positioning with left instead of right
-        container.style.right = "auto";
-    });
-    
-    document.addEventListener("mouseup", () => {
-        isDragging = false;
-        
-        // Save position to localStorage
-        if (container.style.left && container.style.top) {
-            localStorage.setItem("amd-gpu-monitor-position", JSON.stringify({
-                left: container.style.left,
-                top: container.style.top
-            }));
-        }
-    });
-    
-    // Load saved position if available
-    const savedPosition = localStorage.getItem("amd-gpu-monitor-position");
-    if (savedPosition) {
-        try {
-            const { left, top } = JSON.parse(savedPosition);
-            container.style.left = left;
-            container.style.top = top;
-            container.style.right = "auto";
-        } catch (e) {
-            // Silently fail and use default position
-        }
-    }
-    
-    // Check if monitor was closed previously
-    if (localStorage.getItem("amd-gpu-monitor-closed") === "true") {
-        container.style.display = "none";
-    }
-    
-    // Add a button to show the monitor again
-    const showButton = document.createElement("button");
-    showButton.textContent = "Show AMD GPU Monitor";
-    showButton.style.position = "fixed";
-    showButton.style.top = "5px";
-    showButton.style.right = "5px";
-    showButton.style.zIndex = "999";
-    showButton.style.padding = "5px";
-    showButton.style.borderRadius = "3px";
-    showButton.style.backgroundColor = "#333";
-    showButton.style.color = "#fff";
-    showButton.style.border = "none";
-    showButton.style.fontSize = "12px";
-    showButton.style.cursor = "pointer";
-    showButton.style.display = "none";
-    
-    showButton.addEventListener("click", () => {
-        container.style.display = "block";
-        showButton.style.display = "none";
-        localStorage.removeItem("amd-gpu-monitor-closed");
-    });
-    
-    document.body.appendChild(showButton);
-    
-    // Toggle showButton visibility based on monitor visibility
-    const updateShowButtonVisibility = () => {
-        if (container.style.display === "none") {
-            showButton.style.display = "block";
-        } else {
-            showButton.style.display = "none";
-        }
-    };
-    
-    // Create a MutationObserver to watch for changes to container's display style
-    const observer = new MutationObserver((mutations) => {
-        mutations.forEach((mutation) => {
-            if (mutation.attributeName === "style") {
-                updateShowButtonVisibility();
-            }
-        });
-    });
-    
-    observer.observe(container, { attributes: true });
-    
-    // Initial visibility check
-    updateShowButtonVisibility();
-    
-    return { container, gpuBar, gpuText, vramBar, vramText, tempBar, tempText };
+const STORE = "amdgpu-monitor";
+const HISTORY = 60;
+
+const CSS = `
+.amdmon {
+  position: fixed; top: 112px; right: 12px; z-index: 900;
+  width: 290px; max-height: calc(100vh - 140px);
+  display: flex; flex-direction: column;
+  font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #e6e8ec;
+  background: rgba(22, 24, 29, 0.94);
+  border: 1px solid #343842; border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+  user-select: none;
+}
+.amdmon-head {
+  display: flex; align-items: center; gap: 6px;
+  padding: 7px 8px 7px 10px;
+  border-bottom: 1px solid #2c3039;
+  cursor: grab;
+}
+.amdmon-head.drag { cursor: grabbing; }
+.amdmon-dot { width: 7px; height: 7px; border-radius: 50%; background: #ed1c24; flex: none; }
+.amdmon-name { font-weight: 600; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.amdmon-gfx { color: #767d8a; font-size: 10px; flex: none; }
+.amdmon-head button {
+  flex: none; width: 18px; height: 18px; padding: 0;
+  background: none; border: none; border-radius: 4px;
+  color: #767d8a; font-size: 13px; line-height: 1; cursor: pointer;
+}
+.amdmon-head button:hover { background: #2f343e; color: #e6e8ec; }
+.amdmon-body { overflow-y: auto; overscroll-behavior: contain; padding: 2px 0 4px; }
+.amdmon.collapsed .amdmon-body { display: none; }
+
+.amdmon-sec { padding: 7px 10px 8px; }
+.amdmon-sec + .amdmon-sec { border-top: 1px solid #262a32; }
+.amdmon-sec h4 {
+  margin: 0 0 6px; font-size: 9px; font-weight: 600;
+  letter-spacing: 0.09em; text-transform: uppercase; color: #6b7280;
+}
+
+.amdmon-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.amdmon-tile { text-align: center; background: #20242c; border-radius: 6px; padding: 5px 2px 4px; }
+.amdmon-tile b { display: block; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.amdmon-tile span { display: block; margin-top: 1px; font-size: 9px; color: #6b7280; }
+
+.amdmon-spark { display: block; width: 100%; height: 30px; margin-top: 7px; }
+
+.amdmon-row { margin-top: 7px; }
+.amdmon-row:first-of-type { margin-top: 0; }
+.amdmon-row-top { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 3px; }
+.amdmon-row-top i { font-style: normal; color: #9aa1ad; }
+.amdmon-row-top em { font-style: normal; color: #cfd3da; font-variant-numeric: tabular-nums; }
+.amdmon-track { height: 6px; border-radius: 3px; background: #2b303a; overflow: hidden; }
+.amdmon-fill { height: 100%; width: 0; border-radius: 3px; transition: width 0.35s ease-out, background-color 0.3s; }
+
+.amdmon-note { margin-top: 7px; color: #6b7280; font-size: 9px; line-height: 1.4; }
+
+.amdmon-cores { display: flex; gap: 2px; align-items: flex-end; height: 18px; margin-top: 7px; }
+.amdmon-core { flex: 1; min-width: 1px; background: #3f4653; border-radius: 1px; transition: height 0.35s ease-out, background-color 0.3s; }
+
+.amdmon-model { display: flex; align-items: baseline; gap: 6px; padding: 3px 0; }
+.amdmon-model + .amdmon-model { border-top: 1px dotted #2b303a; }
+.amdmon-model i { font-style: normal; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.amdmon-model em { font-style: normal; color: #9aa1ad; font-variant-numeric: tabular-nums; flex: none; }
+.amdmon-tag { flex: none; font-size: 8px; padding: 1px 4px; border-radius: 3px; background: #2f343e; color: #8b93a1; }
+.amdmon-tag.on { background: #1c3a2a; color: #4ade80; }
+.amdmon-tag.off { background: #3a2f1c; color: #fbbf24; }
+.amdmon-empty { color: #6b7280; font-style: italic; }
+
+.amdmon-show {
+  position: fixed; top: 112px; right: 12px; z-index: 900;
+  padding: 5px 10px; font: 11px ui-monospace, monospace;
+  color: #e6e8ec; background: rgba(22, 24, 29, 0.94);
+  border: 1px solid #343842; border-radius: 8px; cursor: pointer;
+}
+.amdmon-show:hover { border-color: #4a5160; }
+`;
+
+const GiB = 1024 ** 3;
+const MiB = 1024 ** 2;
+
+const bytes = (n) => (n >= GiB ? `${(n / GiB).toFixed(1)} GiB` : `${Math.round(n / MiB)} MiB`);
+const pct = (used, total) => (total > 0 ? (used / total) * 100 : 0);
+
+// Blue until it matters, amber when it is getting tight, red when it is a problem.
+const heat = (value, warn, crit) => (value >= crit ? "#f0564a" : value >= warn ? "#f0a93b" : "#4a9eff");
+
+const el = (tag, cls, parent) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (parent) parent.appendChild(node);
+  return node;
 };
 
-// Update the monitor UI with new data
-const updateMonitorUI = (monitor, data) => {
-    // Check if we have GPU data
-    if (!data || !data.gpus || data.gpus.length === 0) return;
-    
-    const gpu = data.gpus[0]; // Use the first GPU
-    
-    // Update GPU utilization
-    if (monitor.gpuBar && monitor.gpuText) {
-        const utilization = gpu.gpu_utilization || 0;
-        monitor.gpuBar.style.width = `${utilization}%`;
-        monitor.gpuText.textContent = `${utilization}%`;
-        
-        // Change color based on utilization
-        if (utilization > 80) {
-            monitor.gpuBar.style.backgroundColor = '#ff4d4d';  // Red for high
-        } else if (utilization > 50) {
-            monitor.gpuBar.style.backgroundColor = '#ffad33';  // Orange for medium
-        } else {
-            monitor.gpuBar.style.backgroundColor = '#47a0ff';  // Blue for low
-        }
-    }
-    
-    // Update VRAM usage
-    if (monitor.vramBar && monitor.vramText) {
-        const vramPercent = gpu.vram_used_percent || 0;
-        const vramUsed = gpu.vram_used || 0;
-        const vramTotal = gpu.vram_total || 1;
-        
-        monitor.vramBar.style.width = `${vramPercent}%`;
-        
-        // Format the text to show MB or GB
-        let vramUsedText = vramUsed;
-        let vramTotalText = vramTotal;
-        let unit = 'MB';
-        
-        if (vramTotal >= 1024) {
-            vramUsedText = (vramUsed / 1024).toFixed(1);
-            vramTotalText = (vramTotal / 1024).toFixed(1);
-            unit = 'GB';
-        }
-        
-        monitor.vramText.textContent = `${vramUsedText}${unit} / ${vramTotalText}${unit} (${vramPercent}%)`;
-        
-        // Change color based on VRAM usage
-        if (vramPercent > 85) {
-            monitor.vramBar.style.backgroundColor = '#ff4d4d';  // Red for high
-        } else if (vramPercent > 70) {
-            monitor.vramBar.style.backgroundColor = '#ffad33';  // Orange for medium
-        } else {
-            monitor.vramBar.style.backgroundColor = '#47a0ff';  // Blue for low
-        }
-    }
-    
-    // Update temperature
-    if (monitor.tempBar && monitor.tempText) {
-        const temp = gpu.gpu_temperature || 0;
-        
-        // Assume max reasonable temp is 100°C for the progress bar
-        const tempPercent = Math.min(temp, 100);
-        monitor.tempBar.style.width = `${tempPercent}%`;
-        monitor.tempText.textContent = `${temp}°C`;
-        
-        // Change color based on temperature
-        if (temp > 80) {
-            monitor.tempBar.style.backgroundColor = '#ff4d4d';  // Red for high
-        } else if (temp > 60) {
-            monitor.tempBar.style.backgroundColor = '#ffad33';  // Orange for medium
-        } else {
-            monitor.tempBar.style.backgroundColor = '#47a0ff';  // Blue for low
-        }
-    }
-};
-
-// Main app function
-const main = () => {
-    // Create the monitor UI
-    const monitor = createMonitorElement();
-    document.body.appendChild(monitor.container);
-    
-    // Set up WebSocket listener for GPU updates
-    api.addEventListener("amd_gpu_monitor", (event) => {
-        updateMonitorUI(monitor, event.detail);
-    });
-};
-
-// Wait for DOM to be loaded
-app.registerExtension({
-    name: "amd.gpu.monitor",
-    async setup() {
-        // Wait a bit for the UI to be fully loaded
-        setTimeout(main, 1000);
+/** A labelled progress bar: "VRAM   485 MiB / 512 MiB  95%". */
+const makeRow = (parent, label) => {
+  const row = el("div", "amdmon-row", parent);
+  const top = el("div", "amdmon-row-top", row);
+  const name = el("i", null, top);
+  name.textContent = label;
+  const value = el("em", null, top);
+  const fill = el("div", "amdmon-fill", el("div", "amdmon-track", row));
+  return {
+    row,
+    setLabel: (text) => (name.textContent = text),
+    set(text, percent, warn = 75, crit = 90) {
+      value.textContent = text;
+      fill.style.width = `${Math.min(100, Math.max(0, percent))}%`;
+      fill.style.backgroundColor = heat(percent, warn, crit);
     },
+  };
+};
+
+const makeTile = (parent, label) => {
+  const tile = el("div", "amdmon-tile", parent);
+  const value = el("b", null, tile);
+  const name = el("span", null, tile);
+  name.textContent = label;
+  return (text, color) => {
+    value.textContent = text;
+    value.style.color = color || "#e6e8ec";
+  };
+};
+
+/** Rolling line chart of the last HISTORY samples, drawn as an inline SVG path. */
+const makeSpark = (parent) => {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "amdmon-spark");
+  svg.setAttribute("viewBox", `0 0 ${HISTORY} 104`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  const area = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  area.setAttribute("fill", "rgba(74, 158, 255, 0.13)");
+  const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  line.setAttribute("fill", "none");
+  line.setAttribute("stroke", "#4a9eff");
+  line.setAttribute("stroke-width", "1.5");
+  line.setAttribute("vector-effect", "non-scaling-stroke");
+  svg.append(area, line);
+  parent.appendChild(svg);
+
+  const samples = [];
+  return (value) => {
+    samples.push(value);
+    if (samples.length > HISTORY) samples.shift();
+    const offset = HISTORY - samples.length;
+    const points = samples.map((v, i) => `${offset + i},${102 - Math.min(100, Math.max(0, v))}`);
+    line.setAttribute("d", `M${points.join("L")}`);
+    area.setAttribute("d", `M${offset},104L${points.join("L")}L${HISTORY - 1},104Z`);
+  };
+};
+
+const makePanel = () => {
+  const panel = el("div", "amdmon");
+  panel.id = "amdgpu-monitor-panel";
+
+  const head = el("div", "amdmon-head", panel);
+  el("div", "amdmon-dot", head);
+  const name = el("div", "amdmon-name", head);
+  name.textContent = "AMD GPU Monitor";
+  const gfx = el("div", "amdmon-gfx", head);
+  const collapse = el("button", null, head);
+  const close = el("button", null, head);
+  collapse.textContent = "–";
+  collapse.title = "Collapse";
+  close.textContent = "×";
+  close.title = "Hide";
+
+  const body = el("div", "amdmon-body", panel);
+
+  const gpuSec = el("div", "amdmon-sec", body);
+  el("h4", null, gpuSec).textContent = "GPU";
+  const tiles = el("div", "amdmon-tiles", gpuSec);
+  const tileBusy = makeTile(tiles, "load");
+  const tileTemp = makeTile(tiles, "temp");
+  const tilePower = makeTile(tiles, "power");
+  const tileClock = makeTile(tiles, "sclk");
+  const spark = makeSpark(gpuSec);
+
+  const memSec = el("div", "amdmon-sec", body);
+  el("h4", null, memSec).textContent = "GPU memory";
+  const vram = makeRow(memSec, "VRAM");
+  const gtt = makeRow(memSec, "GTT");
+  const memNote = el("div", "amdmon-note", memSec);
+
+  const torchSec = el("div", "amdmon-sec", body);
+  el("h4", null, torchSec).textContent = "Torch allocator";
+  const torchRow = makeRow(torchSec, "in use");
+  const torchNote = el("div", "amdmon-note", torchSec);
+
+  const hostSec = el("div", "amdmon-sec", body);
+  el("h4", null, hostSec).textContent = "Host";
+  const cpu = makeRow(hostSec, "CPU");
+  const cores = el("div", "amdmon-cores", hostSec);
+  const ram = makeRow(hostSec, "RAM");
+  const swap = makeRow(hostSec, "Swap");
+  const hostNote = el("div", "amdmon-note", hostSec);
+
+  const modelSec = el("div", "amdmon-sec", body);
+  const modelHead = el("h4", null, modelSec);
+  modelHead.textContent = "Loaded models";
+  const models = el("div", null, modelSec);
+
+  const show = el("button", "amdmon-show");
+  show.textContent = "GPU";
+  show.title = "Show AMD GPU Monitor";
+  show.style.display = "none";
+
+  const state = JSON.parse(localStorage.getItem(STORE) || "{}");
+  const save = () => localStorage.setItem(STORE, JSON.stringify(state));
+
+  if (state.left !== undefined) {
+    panel.style.left = `${state.left}px`;
+    panel.style.top = `${state.top}px`;
+    panel.style.right = "auto";
+  }
+  if (state.collapsed) {
+    panel.classList.add("collapsed");
+    collapse.textContent = "+";
+  }
+  if (state.hidden) {
+    panel.style.display = "none";
+    show.style.display = "block";
+  }
+
+  collapse.addEventListener("click", () => {
+    state.collapsed = panel.classList.toggle("collapsed");
+    collapse.textContent = state.collapsed ? "+" : "–";
+    save();
+  });
+
+  close.addEventListener("click", () => {
+    panel.style.display = "none";
+    show.style.display = "block";
+    state.hidden = true;
+    save();
+  });
+
+  show.addEventListener("click", () => {
+    panel.style.display = "flex";
+    show.style.display = "none";
+    state.hidden = false;
+    save();
+  });
+
+  // Drag by the header, clamped so the panel can never be parked off-screen.
+  head.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.tagName === "BUTTON") return;
+    const box = panel.getBoundingClientRect();
+    const dx = e.clientX - box.left;
+    const dy = e.clientY - box.top;
+    head.classList.add("drag");
+    head.setPointerCapture(e.pointerId);
+
+    const move = (ev) => {
+      state.left = Math.max(0, Math.min(ev.clientX - dx, window.innerWidth - box.width));
+      state.top = Math.max(0, Math.min(ev.clientY - dy, window.innerHeight - 40));
+      panel.style.left = `${state.left}px`;
+      panel.style.top = `${state.top}px`;
+      panel.style.right = "auto";
+    };
+    const up = () => {
+      head.classList.remove("drag");
+      head.removeEventListener("pointermove", move);
+      head.removeEventListener("pointerup", up);
+      save();
+    };
+    head.addEventListener("pointermove", move);
+    head.addEventListener("pointerup", up);
+  });
+
+  return {
+    panel, show, name, gfx, spark, cores,
+    tileBusy, tileTemp, tilePower, tileClock,
+    vram, gtt, memNote,
+    torchRow, torchNote,
+    cpu, ram, swap, hostNote,
+    modelHead, models,
+  };
+};
+
+const renderGpu = (ui, gpu) => {
+  ui.name.textContent = gpu.name;
+  ui.name.title = gpu.name;
+  ui.gfx.textContent = gpu.gfx || "";
+
+  const busy = gpu.busy ?? 0;
+  ui.tileBusy(`${busy}%`, heat(busy, 101, 101));
+  ui.spark(busy);
+
+  // Hotspot runs hottest where it exists, so report the worst sensor.
+  const temps = Object.values(gpu.temps);
+  const temp = temps.length ? Math.max(...temps) : null;
+  ui.tileTemp(temp === null ? "—" : `${Math.round(temp)}°`, temp === null ? null : heat(temp, 80, 95));
+
+  ui.tilePower(gpu.power === null ? "—" : `${Math.round(gpu.power)}W`);
+
+  const sclk = gpu.clocks.sclk;
+  ui.tileClock(sclk === undefined ? "—" : `${(sclk / 1000).toFixed(1)}G`);
+
+  const vramPct = pct(gpu.vram_used, gpu.vram_total);
+  const gttPct = pct(gpu.gtt_used, gpu.gtt_total);
+
+  // On an APU the VRAM window is a fixed stub that always reads near-full; GTT
+  // is where models actually live. Both bars are always present either way, so
+  // the layout never shifts between refreshes.
+  if (gpu.unified) {
+    ui.vram.setLabel("VRAM window");
+    ui.gtt.setLabel("GTT (unified)");
+    ui.vram.set(`${bytes(gpu.vram_used)} / ${bytes(gpu.vram_total)}`, vramPct, 101, 101);
+    ui.gtt.set(`${bytes(gpu.gtt_used)} / ${bytes(gpu.gtt_total)}`, gttPct);
+    ui.memNote.textContent =
+      "Unified memory: the GTT pool is system RAM mapped for the GPU and is the number that matters. " +
+      "The VRAM window is a small fixed carve-out and sits near full by design.";
+  } else {
+    ui.vram.setLabel("VRAM");
+    ui.gtt.setLabel("GTT (host)");
+    ui.vram.set(`${bytes(gpu.vram_used)} / ${bytes(gpu.vram_total)}`, vramPct);
+    ui.gtt.set(`${bytes(gpu.gtt_used)} / ${bytes(gpu.gtt_total)}`, gttPct, 60, 85);
+    ui.memNote.textContent = "GTT is system RAM mapped for the GPU; it filling up means models are spilling off the card.";
+  }
+};
+
+const renderTorch = (ui, torch) => {
+  const activePct = pct(torch.active, torch.total);
+  ui.torchRow.setLabel(`in use · ${torch.device}`);
+  ui.torchRow.set(`${bytes(torch.active)} / ${bytes(torch.total)}`, activePct);
+  ui.torchNote.textContent =
+    `${bytes(torch.reserved)} reserved · ${bytes(torch.cached)} cached and reusable · ${bytes(torch.free)} free`;
+};
+
+const renderHost = (ui, host) => {
+  const label = host.cpu_temp === null ? "CPU" : `CPU · ${Math.round(host.cpu_temp)}°`;
+  ui.cpu.setLabel(host.cpu_clock ? `${label} · ${(host.cpu_clock / 1000).toFixed(1)} GHz` : label);
+  ui.cpu.set(`${host.cpu_percent.toFixed(0)}%`, host.cpu_percent, 101, 101);
+
+  // One bar per thread, so a single-threaded stall is visible at a glance.
+  while (ui.cores.children.length < host.cpu_per_core.length) el("div", "amdmon-core", ui.cores);
+  host.cpu_per_core.forEach((value, i) => {
+    const bar = ui.cores.children[i];
+    bar.style.height = `${Math.max(6, value)}%`;
+    bar.style.backgroundColor = heat(value, 70, 90);
+  });
+
+  ui.ram.set(`${bytes(host.ram_used)} / ${bytes(host.ram_total)}`, pct(host.ram_used, host.ram_total));
+  ui.swap.set(`${bytes(host.swap_used)} / ${bytes(host.swap_total)}`, pct(host.swap_used, host.swap_total), 10, 40);
+  ui.hostNote.textContent = `${host.cpu_cores} cores / ${host.cpu_threads} threads · ComfyUI RSS ${bytes(host.process_rss)}`;
+};
+
+const renderModels = (ui, models) => {
+  ui.modelHead.textContent = models.length ? `Loaded models (${models.length})` : "Loaded models";
+  ui.models.replaceChildren();
+
+  if (!models.length) {
+    const empty = el("div", "amdmon-empty", ui.models);
+    empty.textContent = "nothing loaded";
+    return;
+  }
+
+  for (const model of models) {
+    const row = el("div", "amdmon-model", ui.models);
+    const label = el("i", null, row);
+    label.textContent = model.name;
+    label.title = `${model.name} on ${model.device}`;
+
+    if (model.offloaded > 0) {
+      const tag = el("span", "amdmon-tag off", row);
+      tag.textContent = `${Math.round((model.offloaded / model.size) * 100)}% off`;
+      tag.title = `${bytes(model.offloaded)} offloaded to host memory`;
+    } else if (model.active) {
+      const tag = el("span", "amdmon-tag on", row);
+      tag.textContent = "resident";
+    } else {
+      const tag = el("span", "amdmon-tag", row);
+      tag.textContent = "idle";
+    }
+
+    el("em", null, row).textContent = bytes(model.size);
+  }
+};
+
+const render = (ui, data) => {
+  if (!data.gpus || !data.gpus.length) return;
+  renderGpu(ui, data.gpus[0]);
+  renderTorch(ui, data.torch);
+  renderHost(ui, data.host);
+  renderModels(ui, data.models);
+};
+
+app.registerExtension({
+  name: "amdgpu.monitor",
+  async setup() {
+    // A stale copy of this extension installed under another folder name would
+    // otherwise stack a second panel in the same corner.
+    if (document.getElementById("amdgpu-monitor-panel")) return;
+
+    const style = el("style");
+    style.textContent = CSS;
+    document.head.appendChild(style);
+
+    const ui = makePanel();
+    document.body.append(ui.panel, ui.show);
+
+    api.addEventListener("amdgpu_monitor.stats", (e) => render(ui, e.detail));
+
+    // Fill in immediately rather than showing zeroes until the first tick.
+    try {
+      const res = await api.fetchApi("/amdgpu_monitor/stats");
+      if (res.ok) render(ui, await res.json());
+    } catch (err) {
+      console.warn("[AMD GPU Monitor] initial fetch failed", err);
+    }
+  },
 });
