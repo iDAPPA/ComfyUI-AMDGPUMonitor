@@ -1,276 +1,91 @@
-import os
-import sys
-import json
-import time
-import subprocess
+"""AMD GPU Monitor — a live hardware panel for ComfyUI on ROCm.
+
+A background thread samples sysfs once per interval and pushes a snapshot to
+the browser over ComfyUI's existing websocket. The same snapshot is served at
+/amdgpu_monitor/stats so a freshly opened tab fills in immediately instead of
+waiting for the next tick.
+"""
+
+import logging
 import threading
-import asyncio
+
+from aiohttp import web
+
+import comfy.model_management as mm
 from server import PromptServer
 
-# Global variable to store GPU stats
-gpu_stats = {
-    "gpu_utilization": 0,
-    "vram_used": 0,
-    "vram_total": 0,
-    "vram_used_percent": 0,
-    "gtt_used": 0,
-    "gtt_total": 0,
-    "gtt_used_percent": 0,
-    "gpu_temperature": 0,
-    "is_apu": False,
-    "device_name": "",
-    "last_update": 0
-}
+from . import sensors
 
-# Monitor thread control
-monitor_thread = None
-thread_control = threading.Event()
-monitor_update_interval = 1  # seconds
+EVENT = "amdgpu_monitor.stats"
 
-def find_rocm_smi():
-    """Find the rocm-smi or amd-smi executable"""
-    rocm_paths = [
-        "/opt/rocm/bin/rocm-smi",
-        "/usr/bin/rocm-smi",
-        "/usr/local/bin/rocm-smi",
-        "/opt/amdgpu-pro/bin/amd-smi",
-        "/usr/bin/amd-smi",
-    ]
-    
-    for path in rocm_paths:
-        if os.path.isfile(path) and os.access(path, os.X_OK):
-            return path
-    
-    # Try to find it in PATH
-    try:
-        result = subprocess.run(["which", "rocm-smi"], capture_output=True, text=True)
-        if result.returncode == 0:
-            return result.stdout.strip()
-    except:
-        pass
-        
-    try:
-        result = subprocess.run(["which", "amd-smi"], capture_output=True, text=True)
-        if result.returncode == 0:
-            return result.stdout.strip()
-    except:
-        pass
-    
-    return None
+gpus = sensors.find_gpus()
+poll_interval = 1.0
 
-def run_rocm_smi_command(rocm_smi_path, *args):
-    """Run a rocm-smi command and return the parsed JSON output"""
-    if not rocm_smi_path:
-        return {}
-        
-    cmd = [rocm_smi_path] + list(args)
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-        if result.returncode != 0:
-            return {}
-        
-        # Check if output is JSON
-        if '--json' in args:
-            try:
-                return json.loads(result.stdout)
-            except json.JSONDecodeError:
-                return {}
-        else:
-            return result.stdout
-    except subprocess.TimeoutExpired:
-        return {}
-    except Exception as e:
-        return {}
+_wake = threading.Event()
 
-def get_gpu_info(rocm_smi_path):
-    """Get current GPU information"""
-    global gpu_stats
-    
-    # Get GPU utilization
-    try:
-        info = run_rocm_smi_command(rocm_smi_path, '--showuse', '--json')
-        if isinstance(info, dict) and 'card0' in info:
-            card_info = info['card0']  # Use first GPU
-            if 'GPU use (%)' in card_info:
-                gpu_use = card_info['GPU use (%)']
-                if isinstance(gpu_use, str):
-                    gpu_use = gpu_use.replace('%', '')
-                gpu_stats["gpu_utilization"] = int(float(gpu_use))
-    except:
-        pass
-    
-    # Get device name for APU detection
-    try:
-        info = run_rocm_smi_command(rocm_smi_path, '--showproductname', '--json')
-        if isinstance(info, dict) and 'card0' in info:
-            card_info = info['card0']
-            for key in ('Card Series', 'Card Model', 'Card Vendor', 'Card SKU'):
-                if key in card_info:
-                    gpu_stats["device_name"] = str(card_info[key])
-                    break
-    except:
-        pass
 
-    # Get VRAM information
-    try:
-        info = run_rocm_smi_command(rocm_smi_path, '--showmeminfo', 'vram', '--json')
-        if isinstance(info, dict) and 'card0' in info:
-            card_info = info['card0']  # Use first GPU
+def loaded_models():
+    """The models ComfyUI currently holds on an accelerator."""
+    models = []
+    for loaded in list(mm.current_loaded_models):
+        patcher = loaded.model
+        if patcher is None:
+            # The patcher is a weakref; it is gone while the model is freed.
+            continue
+        size = patcher.model_size()
+        resident = patcher.loaded_size()
+        models.append({
+            "name": type(patcher.model).__name__,
+            "device": str(loaded.device),
+            "size": size,
+            "resident": resident,
+            "offloaded": size - resident,
+            "active": loaded.currently_used,
+        })
+    return models
 
-            # Parse the B (bytes) format ROCm 5.x/6.x uses
-            if 'VRAM Total Memory (B)' in card_info and 'VRAM Total Used Memory (B)' in card_info:
-                vram_total_bytes = int(card_info['VRAM Total Memory (B)'])
-                vram_used_bytes = int(card_info['VRAM Total Used Memory (B)'])
 
-                # Convert to MB for display
-                vram_total = vram_total_bytes / (1024 * 1024)
-                vram_used = vram_used_bytes / (1024 * 1024)
+def torch_memory():
+    """How torch's caching allocator has carved up the sampling device.
 
-                gpu_stats["vram_total"] = int(vram_total)
-                gpu_stats["vram_used"] = int(vram_used)
-                gpu_stats["vram_used_percent"] = int((vram_used / vram_total) * 100) if vram_total > 0 else 0
-    except:
-        pass
-
-    # Get GTT (unified system RAM) information — critical for APUs like Strix Halo
-    try:
-        info = run_rocm_smi_command(rocm_smi_path, '--showmeminfo', 'gtt', '--json')
-        if isinstance(info, dict) and 'card0' in info:
-            card_info = info['card0']
-            if 'GTT Total Memory (B)' in card_info and 'GTT Total Used Memory (B)' in card_info:
-                gtt_total_bytes = int(card_info['GTT Total Memory (B)'])
-                gtt_used_bytes = int(card_info['GTT Total Used Memory (B)'])
-
-                gtt_total = gtt_total_bytes / (1024 * 1024)
-                gtt_used = gtt_used_bytes / (1024 * 1024)
-
-                gpu_stats["gtt_total"] = int(gtt_total)
-                gpu_stats["gtt_used"] = int(gtt_used)
-                gpu_stats["gtt_used_percent"] = int((gtt_used / gtt_total) * 100) if gtt_total > 0 else 0
-    except:
-        pass
-
-    # Detect APU: GTT pool significantly larger than VRAM pool indicates unified memory architecture.
-    # Also catches explicit device name patterns (gfx1151 = Strix Halo, etc.)
-    try:
-        vram_total = gpu_stats["vram_total"]
-        gtt_total = gpu_stats["gtt_total"]
-        device_name = gpu_stats["device_name"].lower()
-        apu_name_hints = ("radeon 890m", "radeon 780m", "radeon 760m", "radeon 740m",
-                          "strix", "phoenix", "hawk point", "mendocino", "rembrandt",
-                          "raphael", "dragon range", "barcelo", "cezanne")
-        name_match = any(hint in device_name for hint in apu_name_hints)
-        # Heuristic: if GTT is at least 4x VRAM and VRAM < 8 GB, likely APU
-        size_match = gtt_total > 0 and vram_total > 0 and (gtt_total >= vram_total * 4) and vram_total < 8192
-        gpu_stats["is_apu"] = bool(name_match or size_match)
-    except:
-        pass
-    
-    # Get temperature
-    try:
-        info = run_rocm_smi_command(rocm_smi_path, '--showtemp', '--json')
-        if isinstance(info, dict) and 'card0' in info:
-            card_info = info['card0']  # Use first GPU
-            
-            # Try different temperature sensors, starting with edge
-            if 'Temperature (Sensor edge) (C)' in card_info:
-                temp_str = card_info['Temperature (Sensor edge) (C)']
-                if isinstance(temp_str, str):
-                    temp_str = temp_str.replace('°C', '').strip()
-                gpu_stats["gpu_temperature"] = int(float(temp_str))
-            elif 'Temperature (Sensor junction) (C)' in card_info:
-                temp_str = card_info['Temperature (Sensor junction) (C)']
-                if isinstance(temp_str, str):
-                    temp_str = temp_str.replace('°C', '').strip()
-                gpu_stats["gpu_temperature"] = int(float(temp_str))
-    except:
-        pass
-    
-    gpu_stats["last_update"] = time.time()
-    return gpu_stats
-
-def send_monitor_update():
-    """Format and send monitor update data"""
-    data = {
-        'device_type': 'rocm',
-        'gpus': [{
-            'gpu_utilization': gpu_stats['gpu_utilization'],
-            'gpu_temperature': gpu_stats['gpu_temperature'],
-            'vram_total': gpu_stats['vram_total'],
-            'vram_used': gpu_stats['vram_used'],
-            'vram_used_percent': gpu_stats['vram_used_percent'],
-            'gtt_total': gpu_stats['gtt_total'],
-            'gtt_used': gpu_stats['gtt_used'],
-            'gtt_used_percent': gpu_stats['gtt_used_percent'],
-            'is_apu': gpu_stats['is_apu'],
-            'device_name': gpu_stats['device_name'],
-        }]
+    `cached` is memory torch holds but no tensor is using, which is the usual
+    reason a run looks like it leaked memory after finishing.
+    """
+    device = mm.get_torch_device()
+    free, cached = mm.get_free_memory(device, torch_free_too=True)
+    total, reserved = mm.get_total_memory(device, torch_total_too=True)
+    return {
+        "device": str(device),
+        "free": free,
+        "total": total,
+        "reserved": reserved,
+        "cached": cached,
+        "active": reserved - cached,
     }
-    
-    # Send the data
-    try:
-        PromptServer.instance.send_sync('amd_gpu_monitor', data)
-    except:
-        pass
 
-def monitor_thread_function():
-    """Thread function to continuously monitor GPU stats"""
-    global monitor_update_interval
-    
-    rocm_smi_path = find_rocm_smi()
-    if not rocm_smi_path:
-        print("ERROR: Could not find rocm-smi or amd-smi executable")
-        return
-    
-    print(f"Using AMD SMI tool: {rocm_smi_path}")
-    
-    while not thread_control.is_set():
-        try:
-            get_gpu_info(rocm_smi_path)
-            # Send update to UI
-            send_monitor_update()
-        except:
-            pass
-        
-        # Sleep for the update interval
-        time.sleep(monitor_update_interval)
 
-def start_monitor_thread():
-    """Start the GPU monitoring thread"""
-    global monitor_thread, thread_control
-    
-    if monitor_thread is not None and monitor_thread.is_alive():
-        # Already running
-        return
-    
-    # Clear the control event and start new thread
-    thread_control.clear()
-    monitor_thread = threading.Thread(target=monitor_thread_function)
-    monitor_thread.daemon = True
-    monitor_thread.start()
-    print("AMD GPU Monitor thread started")
+def snapshot():
+    return {
+        "gpus": [gpu.read() for gpu in gpus],
+        "host": sensors.read_host(),
+        "models": loaded_models(),
+        "torch": torch_memory(),
+    }
 
-def stop_monitor_thread():
-    """Stop the GPU monitoring thread"""
-    global monitor_thread, thread_control
-    
-    if monitor_thread is None or not monitor_thread.is_alive():
-        # Not running
-        return
-    
-    # Set control event to stop thread
-    thread_control.set()
-    monitor_thread.join(timeout=5)
-    print("AMD GPU Monitor thread stopped")
 
-# Start the monitor thread when this module is loaded
-start_monitor_thread()
+def _poll():
+    while not _wake.wait(poll_interval):
+        PromptServer.instance.send_sync(EVENT, snapshot())
 
-# Define our nodes (not really used, but required for ComfyUI to load the extension)
+
+@PromptServer.instance.routes.get("/amdgpu_monitor/stats")
+async def _stats_route(request):
+    return web.json_response(snapshot())
+
+
 class AMDGPUMonitor:
-    """
-    A placeholder node for ComfyUI. The actual monitoring is done via a separate thread.
-    """
+    """Sets the panel's sampling rate and reports the current readings."""
+
     @classmethod
     def INPUT_TYPES(cls):
         return {
@@ -278,27 +93,31 @@ class AMDGPUMonitor:
                 "update_interval": ("FLOAT", {"default": 1.0, "min": 0.1, "max": 10.0, "step": 0.1}),
             },
         }
-    
+
     RETURN_TYPES = ("STRING",)
     FUNCTION = "monitor_gpu"
     CATEGORY = "AMD GPU"
-    
-    def monitor_gpu(self, update_interval):
-        """Update interval can be changed via input"""
-        global monitor_update_interval
-        monitor_update_interval = update_interval
-        
-        # Return current stats as a string for debugging
-        apu_tag = " [APU]" if gpu_stats['is_apu'] else ""
-        stats = (
-            f"GPU{apu_tag}: {gpu_stats['gpu_utilization']}% | "
-            f"VRAM: {gpu_stats['vram_used']}MB/{gpu_stats['vram_total']}MB ({gpu_stats['vram_used_percent']}%) | "
-            f"GTT: {gpu_stats['gtt_used']}MB/{gpu_stats['gtt_total']}MB ({gpu_stats['gtt_used_percent']}%) | "
-            f"Temp: {gpu_stats['gpu_temperature']}°C"
-        )
-        return (stats,)
 
-# Register our node when this script is imported
+    def monitor_gpu(self, update_interval):
+        global poll_interval
+        poll_interval = update_interval
+
+        if not gpus:
+            return ("No amdgpu card found",)
+
+        gpu = gpus[0].read()
+        pool = "GTT" if gpu["unified"] else "VRAM"
+        used = gpu["gtt_used"] if gpu["unified"] else gpu["vram_used"]
+        total = gpu["gtt_total"] if gpu["unified"] else gpu["vram_total"]
+        temp = max(gpu["temps"].values()) if gpu["temps"] else None
+        return (
+            f"{gpu['name']}: {gpu['busy'] if gpu['busy'] is not None else '--'}% | "
+            f"{pool}: {used / 2**30:.1f}/{total / 2**30:.1f} GiB | "
+            f"{temp if temp is not None else '--'}°C | "
+            f"{gpu['power'] if gpu['power'] is not None else '--'} W",
+        )
+
+
 NODE_CLASS_MAPPINGS = {
     "AMDGPUMonitor": AMDGPUMonitor,
 }
@@ -307,10 +126,10 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "AMDGPUMonitor": "AMD GPU Monitor",
 }
 
-# This cleanup will be called when ComfyUI is shutting down
-def cleanup():
-    stop_monitor_thread()
+WEB_DIRECTORY = "web"
 
-# Web directory setup for ComfyUI to find our JS files
-WEB_DIRECTORY = os.path.join(os.path.dirname(os.path.realpath(__file__)), "web")
-print(f"AMD GPU Monitor: Web directory set to {WEB_DIRECTORY}")
+if gpus:
+    threading.Thread(target=_poll, daemon=True, name="amdgpu-monitor").start()
+    logging.info("AMD GPU Monitor: watching %s", ", ".join(gpu.name for gpu in gpus))
+else:
+    logging.warning("AMD GPU Monitor: no amdgpu card under /sys/class/drm, panel disabled")

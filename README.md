@@ -1,76 +1,86 @@
 # AMD GPU Monitor for ComfyUI
 
-A simple, lightweight AMD GPU monitoring tool for ComfyUI that displays real-time information about your AMD GPU directly in the UI. Supports both discrete AMD GPUs and APUs with unified memory (e.g. Strix Halo / gfx1151).
+A live hardware panel for ComfyUI on ROCm: GPU load, memory, clocks, power, host
+CPU/RAM, and the models ComfyUI currently has loaded. Built for discrete Radeon
+cards and for APUs with unified memory such as Strix Halo (gfx1151).
 
 ![AMD GPU Monitor Screenshot](./screenshot.png)
 
-## Features
+## What it shows
 
-- Real-time GPU utilization monitoring (%)
-- VRAM usage tracking (both in MB/GB and percentage)
-- **GTT / Unified RAM tracking for APUs** — dynamically allocated system RAM used as GPU memory (shown automatically on APUs like Strix Halo)
-- GPU temperature monitoring (°C)
-- Automatic APU detection — relabels VRAM as "reserved pool" and shows the GTT pool as "Unified RAM" for APUs
-- Color-coded indicators (blue for low, orange for medium, red for high usage)
-- Draggable, collapsible, and closable UI
-- Position persistence between sessions
-- Works with ROCm-enabled GPUs and APUs
-- Tested with AMD Radeon RX 7900 XTX (discrete) and Strix Halo APU (gfx1151)
+**GPU** — load, hottest temperature sensor, package power, shader clock, and a
+60-sample load history.
+
+**GPU memory** — the VRAM and GTT pools side by side, always both. On an APU the
+VRAM window is a small fixed carve-out that reads near-full by design, while GTT
+is system RAM mapped for the GPU and is the number that actually matters; the
+panel labels them accordingly.
+
+**Torch allocator** — how much of the device torch is holding, split into memory
+in use by tensors and memory it has cached for reuse. Cached memory is the usual
+reason VRAM looks occupied after a run finishes.
+
+**Host** — CPU load overall and per thread, package temperature, clock, system
+RAM, swap, and ComfyUI's own resident size.
+
+**Loaded models** — every model `comfy.model_management` is holding, with its
+size and whether it is resident, idle, or partially offloaded to host memory.
 
 ## Installation
 
-1. Clone the repository into your ComfyUI custom nodes directory:
-
 ```bash
 cd /path/to/ComfyUI/custom_nodes
-git clone https://github.com/iDAPPA/ComfyUI-AMDGPUMonitor.git
+git clone https://github.com/DasPauluteli/ComfyUI-AMDGPUMonitor.git
 ```
 
-2. Restart ComfyUI
+Restart ComfyUI. No configuration is needed.
+
+> If you previously installed the upstream `amdgpumonitor` from the Comfy
+> Registry, remove it. Two copies both draw a panel in the same corner and both
+> poll, which looks like the panel flickering between two different layouts.
 
 ## Requirements
 
-- An AMD GPU with ROCm support
-- `rocm-smi` or `amd-smi` command-line tools installed and accessible in your PATH (On arch based distros: `pacman -S amdsmi`)
-- ComfyUI running on a Linux system with ROCm drivers
+- An AMD GPU on the `amdgpu` kernel driver (Linux)
+- ComfyUI with ROCm support
+- `amd-smi`, optional, used once at startup for the card's marketing name
+  (Arch: `pacman -S amdsmi`)
 
 ## Usage
 
-No setup is required. Once installed, the monitor will automatically appear in the top-right corner of ComfyUI's interface.
+The panel appears in the top-right corner. Drag it by the header, collapse it
+with `–`, hide it with `×`. Position and state persist across reloads.
 
-### Monitor Features:
+The optional **AMD GPU Monitor** node sets the sampling interval and returns the
+current readings as a string, which is handy for logging a run's conditions.
 
-- **Drag**: Click and hold the title bar to move the monitor anywhere on the screen
-- **Collapse/Expand**: Click the "−" button to collapse the monitor to just the title bar
-- **Close**: Click the "×" button to close the monitor (a "Show AMD GPU Monitor" button will appear to bring it back)
+## How it works
 
-## APU / Unified Memory Support
+All live readings come from `/sys/class/drm/card*/device`, so a refresh is a
+handful of small file reads and never spawns a process. A background thread
+samples once per interval and pushes the snapshot over ComfyUI's existing
+websocket; the same snapshot is served at `/amdgpu_monitor/stats` so a newly
+opened tab fills in immediately.
 
-On AMD APUs with dynamically allocated unified memory (e.g. **Strix Halo / gfx1151**, Phoenix, Hawk Point, Rembrandt, etc.), the GPU does not have a fixed VRAM pool. Instead, it uses system RAM via the **GTT (Graphics Translation Table)** pool managed by the kernel's TTM subsystem.
-
-The monitor detects this automatically and:
-
-- Shows a **"Unified RAM (GTT)"** bar (purple) representing the system RAM currently mapped for GPU use
-- Relabels the VRAM bar as **"VRAM (reserved pool)"** to clarify it is just a small pre-allocated chunk, not the full available memory
-- APU detection uses device name matching (Strix, Phoenix, Hawk Point, etc.) and a size heuristic (GTT ≥ 4× VRAM and VRAM < 8 GB)
-
-## How It Works
-
-This extension polls `rocm-smi` (or `amd-smi`) in a background thread to collect GPU information and pushes updates to the frontend via WebSocket. The floating UI is updated in real time and does not affect ComfyUI or GPU performance.
+Whether a card uses unified memory is decided once, at startup, from the VRAM
+and GTT totals. Those totals are fixed when the driver loads, so the panel's
+layout cannot change between refreshes.
 
 ## Troubleshooting
 
-If the monitor doesn't appear or doesn't show any data:
+**No panel.** Check the ComfyUI log for `AMD GPU Monitor: watching ...`. If it
+says no amdgpu card was found, confirm `/sys/class/drm/card0/device/mem_info_vram_total`
+(or `card1`, …) exists.
 
-1. Check if `rocm-smi` is installed and working by running it in a terminal
-2. Make sure your AMD GPU is properly detected by the system
-3. Verify that you're running ComfyUI with ROCm support
-4. Check the browser console for any JavaScript errors
+**Panel flickers between two layouts.** You have two copies installed — see the
+note under Installation.
+
+**Card shows as "AMD GPU".** `amd-smi` is not installed or not on PATH. Only the
+name is affected; every reading still works.
 
 ## Credits
 
 - Inspired by the GPU monitoring in [ComfyUI-Crystools](https://github.com/crystian/ComfyUI-Crystools)
-- Created with the help of Claude AI
 
 ## License
 
